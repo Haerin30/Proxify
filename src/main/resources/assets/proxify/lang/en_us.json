@@ -1,0 +1,34 @@
+{
+  "key.categories.proxify": "Proxify",
+  "key.proxify.toggle": "Toggle Music Broadcast",
+  "key.proxify.settings": "Open Proxify Settings",
+  "key.proxify.volume_up": "Music Volume Up",
+  "key.proxify.volume_down": "Music Volume Down",
+
+  "screen.proxify.title": "Proxify Settings",
+  "screen.proxify.broadcast_on": "Broadcast: ON",
+  "screen.proxify.broadcast_off": "Broadcast: OFF",
+  "screen.proxify.volume": "Music Volume: %s%%",
+  "screen.proxify.auto_ducking_on": "Auto-Duck When Talking: ON",
+  "screen.proxify.auto_ducking_off": "Auto-Duck When Talking: OFF",
+  "screen.proxify.ducking_level": "Ducking Volume: %s%%",
+  "screen.proxify.play_while_muted_on": "Play While Mic Muted: ON",
+  "screen.proxify.play_while_muted_off": "Play While Mic Muted: OFF",
+  "screen.proxify.hud_on": "HUD Indicator: ON",
+  "screen.proxify.hud_off": "HUD Indicator: OFF",
+  "screen.proxify.target_process": "Target Process (.exe)",
+  "screen.proxify.reset_spotify": "Reset",
+  "screen.proxify.done": "Done",
+
+  "status.proxify.stopped": "Stopped",
+  "status.proxify.starting": "Starting capture...",
+  "status.proxify.waiting": "Waiting for %s...",
+  "status.proxify.capturing": "Live (%s)",
+  "status.proxify.unsupported_os": "Windows 10/11 required",
+  "status.proxify.error": "Error: %s",
+
+  "message.proxify.enabled": "Proxify Broadcast: ON",
+  "message.proxify.disabled": "Proxify Broadcast: OFF",
+  "message.proxify.volume": "Proxify Volume: %s%%",
+  "message.proxify.not_windows": "Proxify WASAPI capture requires Windows 10/11."
+}
