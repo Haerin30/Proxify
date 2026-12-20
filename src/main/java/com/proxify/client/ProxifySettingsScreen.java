@@ -3,6 +3,7 @@ package com.proxify.client;
 import com.proxify.ModConfig;
 import com.proxify.ProxifyMod;
 import com.proxify.audio.WasapiCaptureManager;
+import com.proxify.voicechat.ProxifyVoiceChatPlugin;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -13,13 +14,14 @@ import net.minecraft.network.chat.Component;
 
 public final class ProxifySettingsScreen extends Screen {
 
-    private static final int CONTENT_WIDTH = 240;
+    private static final int CONTENT_WIDTH = 250;
     private static final int ROW_HEIGHT = 20;
-    private static final int ROW_GAP = 24;
+    private static final int ROW_GAP = 23;
 
     private final Screen parent;
     private Button broadcastButton;
     private EditBox processBox;
+    private int meterY;
 
     public ProxifySettingsScreen(Screen parent) {
         super(Component.translatable("screen.proxify.title"));
@@ -29,18 +31,28 @@ public final class ProxifySettingsScreen extends Screen {
     @Override
     protected void init() {
         int left = (this.width - CONTENT_WIDTH) / 2;
-        int y = Math.max(48, (this.height - 220) / 2);
+        int y = Math.max(66, (this.height - 230) / 2);
+        this.meterY = y - 14;
 
+        // 1. Broadcast toggle + Test Tone button side-by-side
+        int testBtnWidth = 76;
+        int toggleWidth = CONTENT_WIDTH - testBtnWidth - 4;
         this.broadcastButton = addRenderableWidget(Button.builder(getBroadcastLabel(), btn -> {
             ProxifyMod.toggleBroadcast();
             btn.setMessage(getBroadcastLabel());
-        }).bounds(left, y, CONTENT_WIDTH, ROW_HEIGHT).build());
+        }).bounds(left, y, toggleWidth, ROW_HEIGHT).build());
+
+        addRenderableWidget(Button.builder(Component.translatable("screen.proxify.test_tone"), btn -> {
+            ProxifyVoiceChatPlugin.triggerTestTone();
+        }).bounds(left + toggleWidth + 4, y, testBtnWidth, ROW_HEIGHT).build());
         y += ROW_GAP;
 
+        // 2. Music volume slider (0% - 200%)
         double initialVol = ModConfig.MUSIC_VOLUME.get();
-        addRenderableWidget(new VolumeSlider(left, y, CONTENT_WIDTH, ROW_HEIGHT, initialVol / 1.5));
+        addRenderableWidget(new VolumeSlider(left, y, CONTENT_WIDTH, ROW_HEIGHT, initialVol / 2.0));
         y += ROW_GAP;
 
+        // 3. Auto-ducking toggle
         addRenderableWidget(Button.builder(getAutoDuckLabel(), btn -> {
             boolean next = !ModConfig.AUTO_DUCKING.get();
             ModConfig.AUTO_DUCKING.set(next);
@@ -49,10 +61,12 @@ public final class ProxifySettingsScreen extends Screen {
         }).bounds(left, y, CONTENT_WIDTH, ROW_HEIGHT).build());
         y += ROW_GAP;
 
+        // 4. Ducking level slider (5% - 100%)
         double initialDuck = ModConfig.DUCKING_LEVEL.get();
         addRenderableWidget(new DuckingSlider(left, y, CONTENT_WIDTH, ROW_HEIGHT, (initialDuck - 0.05) / 0.95));
         y += ROW_GAP;
 
+        // 5. Play while muted toggle
         addRenderableWidget(Button.builder(getPlayWhileMutedLabel(), btn -> {
             boolean next = !ModConfig.PLAY_WHILE_MUTED.get();
             ModConfig.PLAY_WHILE_MUTED.set(next);
@@ -61,6 +75,7 @@ public final class ProxifySettingsScreen extends Screen {
         }).bounds(left, y, CONTENT_WIDTH, ROW_HEIGHT).build());
         y += ROW_GAP;
 
+        // 6. HUD indicator toggle
         addRenderableWidget(Button.builder(getHudLabel(), btn -> {
             boolean next = !ModConfig.SHOW_HUD_STATUS.get();
             ModConfig.SHOW_HUD_STATUS.set(next);
@@ -69,6 +84,7 @@ public final class ProxifySettingsScreen extends Screen {
         }).bounds(left, y, CONTENT_WIDTH, ROW_HEIGHT).build());
         y += ROW_GAP + 10;
 
+        // 7. Target process EditBox + Reset button
         int resetWidth = 52;
         int boxWidth = CONTENT_WIDTH - resetWidth - 4;
         this.processBox = new EditBox(
@@ -87,10 +103,11 @@ public final class ProxifySettingsScreen extends Screen {
             this.processBox.setValue("Spotify.exe");
             applyTargetProcess();
         }).bounds(left + boxWidth + 4, y, resetWidth, ROW_HEIGHT).build());
-        y += ROW_GAP + 6;
+        y += ROW_GAP + 4;
 
+        // 8. Done button
         addRenderableWidget(Button.builder(Component.translatable("screen.proxify.done"), btn -> onClose())
-                .bounds(left + 40, y, CONTENT_WIDTH - 80, ROW_HEIGHT)
+                .bounds(left + 45, y, CONTENT_WIDTH - 90, ROW_HEIGHT)
                 .build());
     }
 
@@ -99,10 +116,22 @@ public final class ProxifySettingsScreen extends Screen {
         super.render(guiGraphics, mouseX, mouseY, partialTick);
 
         int centerX = this.width / 2;
-        int titleY = Math.max(14, (this.height - 220) / 2 - 34);
+        int left = (this.width - CONTENT_WIDTH) / 2;
+        int titleY = Math.max(8, this.meterY - 38);
 
         guiGraphics.drawCenteredString(this.font, this.title, centerX, titleY, 0xFFFFFF);
-        guiGraphics.drawCenteredString(this.font, getLiveStatusComponent(), centerX, titleY + 14, 0xCCCCCC);
+        guiGraphics.drawCenteredString(this.font, getLiveStatusComponent(), centerX, titleY + 12, 0xCCCCCC);
+        guiGraphics.drawCenteredString(this.font, getSvcDiagnosticComponent(), centerX, titleY + 23, 0xAAAAAA);
+
+        // Live audio level meter bar
+        float level = ProxifyMod.getCaptureManager().getLiveAudioLevel();
+        int barHeight = 6;
+        guiGraphics.fill(left, this.meterY, left + CONTENT_WIDTH, this.meterY + barHeight, 0xCC1A1A1A);
+        int fillWidth = Math.round(CONTENT_WIDTH * level);
+        if (fillWidth > 0) {
+            int barColor = ProxifyVoiceChatPlugin.isSvcMicThreadActive() ? 0xFF1DB954 : 0xFFFFB020;
+            guiGraphics.fill(left, this.meterY, left + fillWidth, this.meterY + barHeight, barColor);
+        }
 
         if (this.processBox != null) {
             guiGraphics.drawString(
@@ -179,10 +208,19 @@ public final class ProxifySettingsScreen extends Screen {
                     .withStyle(ChatFormatting.GOLD)
                     .append(Component.translatable("status.proxify.waiting", manager.getStatusDetail())
                             .withStyle(ChatFormatting.GOLD));
-            case CAPTURING -> Component.literal("● ")
-                    .withStyle(ChatFormatting.GREEN)
-                    .append(Component.translatable("status.proxify.capturing", manager.getStatusDetail())
-                            .withStyle(ChatFormatting.GREEN));
+            case CAPTURING -> {
+                if (manager.isReceivingAudio()) {
+                    yield Component.literal("● ")
+                            .withStyle(ChatFormatting.GREEN)
+                            .append(Component.translatable("status.proxify.capturing_audio", manager.getStatusDetail())
+                                    .withStyle(ChatFormatting.GREEN));
+                } else {
+                    yield Component.literal("● ")
+                            .withStyle(ChatFormatting.AQUA)
+                            .append(Component.translatable("status.proxify.capturing_silent", manager.getStatusDetail())
+                                    .withStyle(ChatFormatting.AQUA));
+                }
+            }
             case UNSUPPORTED_OS -> Component.literal("● ")
                     .withStyle(ChatFormatting.RED)
                     .append(Component.translatable("status.proxify.unsupported_os").withStyle(ChatFormatting.RED));
@@ -191,6 +229,19 @@ public final class ProxifySettingsScreen extends Screen {
                     .append(Component.translatable("status.proxify.error", manager.getStatusDetail())
                             .withStyle(ChatFormatting.RED));
         };
+    }
+
+    private static Component getSvcDiagnosticComponent() {
+        if (!ProxifyVoiceChatPlugin.isPluginLoaded()) {
+            return Component.translatable("status.proxify.svc_plugin_missing").withStyle(ChatFormatting.RED);
+        }
+        if (ProxifyVoiceChatPlugin.isSvcMicThreadActive()) {
+            return Component.translatable("status.proxify.svc_ready").withStyle(ChatFormatting.GREEN);
+        }
+        if (ProxifyVoiceChatPlugin.isConnected()) {
+            return Component.translatable("status.proxify.svc_no_mic").withStyle(ChatFormatting.GOLD);
+        }
+        return Component.translatable("status.proxify.svc_disconnected").withStyle(ChatFormatting.GRAY);
     }
 
     private static final class VolumeSlider extends AbstractSliderButton {
@@ -202,13 +253,13 @@ public final class ProxifySettingsScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            int pct = (int) Math.round(this.value * 150.0);
+            int pct = (int) Math.round(this.value * 200.0);
             setMessage(Component.translatable("screen.proxify.volume", pct));
         }
 
         @Override
         protected void applyValue() {
-            double vol = Math.round(this.value * 150.0) / 100.0;
+            double vol = Math.round(this.value * 200.0) / 100.0;
             ModConfig.MUSIC_VOLUME.set(vol);
             ModConfig.SPEC.save();
         }

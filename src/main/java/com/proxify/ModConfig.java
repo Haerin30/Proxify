@@ -28,8 +28,8 @@ public final class ModConfig {
                 .define("targetProcess", "Spotify.exe");
 
         MUSIC_VOLUME = builder
-                .comment("Broadcast volume multiplier for captured music (0.0 = silent, 0.4 = 40%, 1.5 = 150%).")
-                .defineInRange("musicVolume", 0.40, 0.0, 1.5);
+                .comment("Broadcast volume multiplier for captured music (0.0 = silent, 0.65 = 65%, 2.0 = 200%).")
+                .defineInRange("musicVolume", 0.65, 0.0, 2.0);
 
         PLAY_WHILE_MUTED = builder
                 .comment("Keep broadcasting music even when your Simple Voice Chat microphone is muted.")
@@ -41,7 +41,7 @@ public final class ModConfig {
 
         DUCKING_LEVEL = builder
                 .comment("Volume multiplier applied to music while auto-ducking is active (0.05 to 1.0).")
-                .defineInRange("duckingLevel", 0.25, 0.05, 1.0);
+                .defineInRange("duckingLevel", 0.30, 0.05, 1.0);
 
         SHOW_HUD_STATUS = builder
                 .comment("Show a subtle HUD badge in the top-left corner while broadcasting.")

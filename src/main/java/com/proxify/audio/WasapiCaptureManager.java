@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Manages the bundled Windows WASAPI Process Loopback helper executable and buffers
- * incoming 48 kHz, 16-bit signed mono PCM frames (960 samples = 20 ms each) for Simple Voice Chat.
+ * incoming 48 kHz, 16-bit signed mono PCM frames (960 samples = 20 ms each) with a
+ * small jitter buffer so Simple Voice Chat's MicThread never drops/resets Opus mid-song.
  */
 public final class WasapiCaptureManager {
 
@@ -30,10 +31,13 @@ public final class WasapiCaptureManager {
     public static final int SAMPLE_RATE = 48000;
     public static final int FRAME_SAMPLES = 960; // 20 ms at 48 kHz mono
     private static final int FRAME_BYTES = FRAME_SAMPLES * 2;
-    private static final int MAX_QUEUED_FRAMES = 8; // 160 ms max latency buffer
+    private static final int MAX_QUEUED_FRAMES = 12;      // 240 ms max queue depth
+    private static final int JITTER_PREFILL_FRAMES = 3;   // 60 ms pre-buffer on stream start/resume
+    private static final int MAX_UNDERRUN_HOLD_FRAMES = 3; // tolerate 60 ms clock jitter before pausing
 
     private static final String HELPER_RESOURCE = "/natives/windows-x64/proxify-wasapi-capture.exe";
-    private static final String HELPER_FILENAME = "proxify-wasapi-capture-v1.exe";
+    private static final String HELPER_FILENAME = "proxify-wasapi-capture-v2.exe";
+    private static final short[] SILENCE_FRAME = new short[FRAME_SAMPLES];
 
     public enum CaptureState {
         STOPPED,
@@ -51,6 +55,15 @@ public final class WasapiCaptureManager {
     private volatile String statusDetail = "";
     private volatile String currentProcessName = "Spotify.exe";
     private volatile Process helperProcess;
+
+    // Live audio diagnostics for HUD & Settings screen
+    private volatile float liveAudioLevel = 0.0f;
+    private volatile long lastAudioPacketMs = 0L;
+
+    // Jitter buffer state (accessed from SVC MicThread)
+    private volatile boolean streamActive = false;
+    private volatile int consecutiveUnderruns = 0;
+
     private Thread pcmReaderThread;
     private Thread statusReaderThread;
 
@@ -77,6 +90,9 @@ public final class WasapiCaptureManager {
         state = CaptureState.STARTING;
         statusDetail = sanitized;
         frameQueue.clear();
+        streamActive = false;
+        consecutiveUnderruns = 0;
+        liveAudioLevel = 0.0f;
 
         try {
             Path helperExe = extractHelperBinary();
@@ -98,9 +114,9 @@ public final class WasapiCaptureManager {
             pcmReaderThread.setDaemon(true);
             pcmReaderThread.start();
 
-            LOGGER.info("Started WASAPI process loopback capture for {}", sanitized);
+            LOGGER.info("[Proxify] Started WASAPI process loopback capture for {}", sanitized);
         } catch (IOException e) {
-            LOGGER.error("Failed to start WASAPI capture helper", e);
+            LOGGER.error("[Proxify] Failed to start WASAPI capture helper", e);
             state = CaptureState.ERROR;
             statusDetail = e.getMessage() != null ? e.getMessage() : "Failed to launch helper";
             running.set(false);
@@ -134,6 +150,9 @@ public final class WasapiCaptureManager {
         }
 
         frameQueue.clear();
+        streamActive = false;
+        consecutiveUnderruns = 0;
+        liveAudioLevel = 0.0f;
         if (state != CaptureState.UNSUPPORTED_OS) {
             state = CaptureState.STOPPED;
             statusDetail = "";
@@ -164,15 +183,54 @@ public final class WasapiCaptureManager {
         return currentProcessName;
     }
 
+    public boolean isReceivingAudio() {
+        return running.get() && (System.currentTimeMillis() - lastAudioPacketMs) < 500L;
+    }
+
     /**
-     * Non-blocking poll called from Simple Voice Chat's MergeClientSoundEvent every 20 ms.
-     * Returns null if the target app is paused/silent or capture is not active.
+     * Normalized 0.0..1.0 live audio level for UI metering.
+     */
+    public float getLiveAudioLevel() {
+        if (!isReceivingAudio()) {
+            return 0.0f;
+        }
+        return liveAudioLevel;
+    }
+
+    /**
+     * Non-blocking jitter-buffered poll called from Simple Voice Chat's MergeClientSoundEvent every 20 ms.
+     * Returns null when Spotify is paused/silent so Simple Voice Chat stops transmitting cleanly.
      */
     public short[] pollFrame() {
         if (!running.get()) {
+            streamActive = false;
+            consecutiveUnderruns = 0;
             return null;
         }
-        return frameQueue.poll();
+
+        if (!streamActive) {
+            if (frameQueue.size() < JITTER_PREFILL_FRAMES) {
+                return null;
+            }
+            streamActive = true;
+            consecutiveUnderruns = 0;
+        }
+
+        short[] frame = frameQueue.poll();
+        if (frame != null) {
+            consecutiveUnderruns = 0;
+            return frame;
+        }
+
+        // Brief clock-jitter bridge so SVC doesn't send premature stop packets / reset Opus
+        consecutiveUnderruns++;
+        if (consecutiveUnderruns <= MAX_UNDERRUN_HOLD_FRAMES) {
+            return SILENCE_FRAME;
+        }
+
+        streamActive = false;
+        consecutiveUnderruns = 0;
+        return null;
     }
 
     private void readPcmLoop(Process process) {
@@ -189,13 +247,25 @@ public final class WasapiCaptureManager {
                 }
 
                 short[] samples = new short[FRAME_SAMPLES];
+                int peak = 0;
                 for (int i = 0; i < FRAME_SAMPLES; i++) {
                     int lo = raw[i * 2] & 0xFF;
                     int hi = raw[i * 2 + 1];
-                    samples[i] = (short) ((hi << 8) | lo);
+                    short s = (short) ((hi << 8) | lo);
+                    samples[i] = s;
+                    int abs = s == Short.MIN_VALUE ? Short.MAX_VALUE : Math.abs(s);
+                    if (abs > peak) {
+                        peak = abs;
+                    }
                 }
 
-                // Drop oldest frame if queue is full so playback never accumulates lag
+                float level = Math.min(1.0f, peak / 24000.0f);
+                liveAudioLevel = (liveAudioLevel * 0.6f) + (level * 0.4f);
+                if (peak > 4) {
+                    lastAudioPacketMs = System.currentTimeMillis();
+                }
+
+                // Drop oldest frame if queue is full so playback stays near real-time
                 while (!frameQueue.offer(samples)) {
                     frameQueue.poll();
                 }
@@ -204,9 +274,10 @@ public final class WasapiCaptureManager {
             // Normal exit when helper stops
         } catch (IOException e) {
             if (running.get()) {
-                LOGGER.warn("WASAPI PCM stream ended unexpectedly: {}", e.getMessage());
+                LOGGER.warn("[Proxify] WASAPI PCM stream ended unexpectedly: {}", e.getMessage());
             }
         } finally {
+            liveAudioLevel = 0.0f;
             if (running.get() && state != CaptureState.ERROR) {
                 state = CaptureState.STOPPED;
                 running.set(false);
@@ -226,17 +297,18 @@ public final class WasapiCaptureManager {
                     state = CaptureState.CAPTURING;
                     String[] parts = line.split(":", 5);
                     statusDetail = parts.length >= 4 ? parts[3] : currentProcessName;
-                    LOGGER.info("WASAPI capturing audio from {}", line);
+                    LOGGER.info("[Proxify] WASAPI capturing audio: {}", line);
                 } else if (line.startsWith("STATUS:RECONNECTING")) {
                     state = CaptureState.WAITING_FOR_PROCESS;
                     statusDetail = currentProcessName;
                     frameQueue.clear();
+                    streamActive = false;
                 } else if (line.startsWith("STATUS:ERROR:")) {
                     state = CaptureState.ERROR;
                     statusDetail = line.substring("STATUS:ERROR:".length());
-                    LOGGER.error("WASAPI helper error: {}", statusDetail);
+                    LOGGER.error("[Proxify] WASAPI helper error: {}", statusDetail);
                 } else {
-                    LOGGER.debug("[WASAPI] {}", line);
+                    LOGGER.debug("[Proxify-WASAPI] {}", line);
                 }
             }
         } catch (IOException ignored) {
@@ -248,27 +320,24 @@ public final class WasapiCaptureManager {
         Files.createDirectories(cacheDir);
         Path targetExe = cacheDir.resolve(HELPER_FILENAME);
 
+        byte[] bundledBytes;
         try (InputStream resourceStream = WasapiCaptureManager.class.getResourceAsStream(HELPER_RESOURCE)) {
             if (resourceStream == null) {
                 throw new IOException("Missing bundled native helper: " + HELPER_RESOURCE);
             }
-
-            if (!Files.exists(targetExe) || Files.size(targetExe) == 0) {
-                Files.copy(resourceStream, targetExe, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } catch (IOException e) {
-            // If file is locked by another instance, extract to a unique temp path
-            Path fallbackExe = Files.createTempFile(cacheDir, "proxify-wasapi-", ".exe");
-            fallbackExe.toFile().deleteOnExit();
-            try (InputStream retryStream = WasapiCaptureManager.class.getResourceAsStream(HELPER_RESOURCE)) {
-                if (retryStream == null) {
-                    throw new IOException("Missing bundled native helper: " + HELPER_RESOURCE, e);
-                }
-                Files.copy(retryStream, fallbackExe, StandardCopyOption.REPLACE_EXISTING);
-            }
-            return fallbackExe;
+            bundledBytes = resourceStream.readAllBytes();
         }
 
-        return targetExe;
+        try {
+            if (!Files.exists(targetExe) || Files.size(targetExe) != bundledBytes.length) {
+                Files.write(targetExe, bundledBytes);
+            }
+            return targetExe;
+        } catch (IOException e) {
+            Path fallbackExe = Files.createTempFile(cacheDir, "proxify-wasapi-", ".exe");
+            fallbackExe.toFile().deleteOnExit();
+            Files.write(fallbackExe, bundledBytes);
+            return fallbackExe;
+        }
     }
 }

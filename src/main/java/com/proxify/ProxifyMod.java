@@ -84,7 +84,7 @@ public final class ProxifyMod {
 
     public static void adjustVolume(double delta) {
         double current = ModConfig.MUSIC_VOLUME.get();
-        double updated = Math.max(0.0, Math.min(1.5, Math.round((current + delta) * 20.0) / 20.0));
+        double updated = Math.max(0.0, Math.min(2.0, Math.round((current + delta) * 20.0) / 20.0));
         ModConfig.MUSIC_VOLUME.set(updated);
         ModConfig.SPEC.save();
         int pct = (int) Math.round(updated * 100.0);

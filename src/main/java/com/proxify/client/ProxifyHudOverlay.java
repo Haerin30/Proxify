@@ -3,6 +3,7 @@ package com.proxify.client;
 import com.proxify.ModConfig;
 import com.proxify.ProxifyMod;
 import com.proxify.audio.WasapiCaptureManager;
+import com.proxify.voicechat.ProxifyVoiceChatPlugin;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -35,15 +36,23 @@ public final class ProxifyHudOverlay {
         String label;
         switch (manager.getState()) {
             case CAPTURING -> {
-                dotColor = 0xFF1DB954; // Spotify green
-                label = "Proxify Live · " + volumePct + "%";
+                if (!ProxifyVoiceChatPlugin.isSvcMicThreadActive()) {
+                    dotColor = 0xFFFFB020;
+                    label = "Proxify (Check SVC Mic)";
+                } else if (manager.isReceivingAudio()) {
+                    dotColor = 0xFF1DB954; // Spotify green
+                    label = "Proxify Live · " + volumePct + "%";
+                } else {
+                    dotColor = 0xFF56CCF2; // Soft blue while paused/silent
+                    label = "Proxify Paused · " + volumePct + "%";
+                }
             }
             case WAITING_FOR_PROCESS, STARTING -> {
-                dotColor = 0xFFFFB020; // Amber
+                dotColor = 0xFFFFB020;
                 label = "Waiting for " + manager.getCurrentProcessName() + "...";
             }
             case ERROR, UNSUPPORTED_OS -> {
-                dotColor = 0xFFE53935; // Red
+                dotColor = 0xFFE53935;
                 label = "Proxify Capture Error";
             }
             default -> {
